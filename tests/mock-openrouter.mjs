@@ -18,6 +18,9 @@ globalThis.fetch = async (input, init) => {
     return new Response(null, { status: 400 })
   }
   if (job.includes('simulate rate limit')) return new Response(null, { status: 429 })
+  if (!job.endsWith('Contact [email removed] for details. Remote role.')) {
+    return new Response(null, { status: 400 })
+  }
   if (completedInputs.has(resume)) return new Response(null, { status: 500 })
   completedInputs.add(resume)
   await new Promise((resolve) => setTimeout(resolve, 400))

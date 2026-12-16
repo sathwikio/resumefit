@@ -3,7 +3,7 @@
 import { useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import type { Evaluation } from '@/lib/decisions'
-import { maxEvaluationCharacters, maxFileBytes } from '@/lib/evaluation-input'
+import { maxEvaluationCharacters, maxFileBytes, pdfPagesWithoutTextHeader, prepareEvaluationState } from '@/lib/evaluation-input'
 import Results from './Results'
 
 function Spinner() {
@@ -23,11 +23,15 @@ export default function Workspace() {
   const [dragging, setDragging] = useState(false)
   const [busy, setBusy] = useState<'upload' | 'evaluation' | null>(null)
   const [uploadError, setUploadError] = useState('')
+  const [pdfPagesWithoutText, setPdfPagesWithoutText] = useState<string | null>(null)
+  const [review, setReview] = useState<Parameters<typeof prepareEvaluationState>[0] | null>(null)
   const [evaluationError, setEvaluationError] = useState('')
   const [result, setResult] = useState<Evaluation | null>(null)
   const pending = useRef(false)
   const dragDepth = useRef(0)
   const fileInput = useRef<HTMLInputElement>(null)
+  const reviewDialog = useRef<HTMLDialogElement>(null)
+  const redacted = review ? prepareEvaluationState(review) : null
   const textLength = resume.trim().length + jobDescription.trim().length
   const tooLong = textLength > maxEvaluationCharacters
 
@@ -59,6 +63,7 @@ export default function Workspace() {
       const { text } = await readResponse<{ text: string }>(response, 'Could not read the file.')
       setResume(text)
       setFilename(file.name)
+      setPdfPagesWithoutText(response.headers.get(pdfPagesWithoutTextHeader))
       setResult(null)
       setEvaluationError('')
     } catch (error) {
@@ -69,7 +74,7 @@ export default function Workspace() {
     }
   }
 
-  async function analyze(event: FormEvent<HTMLFormElement>) {
+  function openReview(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (pending.current) return
     setEvaluationError('')
@@ -81,14 +86,21 @@ export default function Workspace() {
       setEvaluationError('Use 100,000 characters or fewer across both documents.')
       return
     }
+    setReview({ resume, job_description: jobDescription })
+    reviewDialog.current?.showModal()
+  }
+
+  async function analyze() {
+    if (!review || pending.current) return
     pending.current = true
+    reviewDialog.current?.close()
     setBusy('evaluation')
     setResult(null)
     try {
       const response = await fetch('/api/analyze', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ resume, job_description: jobDescription }),
+        body: JSON.stringify(review),
       })
       const evaluation = await readResponse<Evaluation>(response, 'Could not complete the evaluation.')
       setResult(evaluation)
@@ -109,7 +121,7 @@ export default function Workspace() {
         </p>
       </div>
 
-      <form onSubmit={analyze} className="mt-8" aria-busy={Boolean(busy)}>
+      <form onSubmit={openReview} className="mt-8" aria-busy={Boolean(busy)}>
         <div className="grid items-stretch gap-5 md:grid-cols-2">
           <section className="panel flex min-w-0 flex-col p-5 sm:p-6" aria-labelledby="resume-heading">
             <h2 id="resume-heading" className="text-xl font-semibold tracking-tight">Resume</h2>
@@ -141,6 +153,11 @@ export default function Workspace() {
             <div role="status" className="mt-2 break-words text-sm text-slate-600">
               {busy === 'upload' ? <span className="inline-flex items-center gap-2"><Spinner /> Extracting text…</span> : filename}
             </div>
+            {pdfPagesWithoutText && (
+              <p role="status" className="mt-2 rounded-md bg-amber-50 p-3 text-sm text-amber-900">
+                No text could be extracted from these PDF pages: {pdfPagesWithoutText}. Add any relevant text from those pages below.
+              </p>
+            )}
             {uploadError && <p role="alert" className="error mt-2">{uploadError}</p>}
             <label htmlFor="resume" className="mb-2 mt-4 text-sm font-semibold">Resume text</label>
             <textarea id="resume" className="field min-h-52 flex-1" value={resume} readOnly={Boolean(busy)}
@@ -159,7 +176,7 @@ export default function Workspace() {
         </div>
         <div className="actions mt-5 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div className="max-w-xl text-sm leading-relaxed text-slate-600">
-            <p>Evaluation sends both texts to OpenRouter. Review and remove any sensitive details before running.</p>
+            <p>Review the redacted texts before sending them to OpenRouter.</p>
             {tooLong && <p role="alert" className="error mt-2">Use 100,000 characters or fewer across both documents.</p>}
             {evaluationError && <p role="alert" className="error mt-2">{evaluationError}</p>}
           </div>
@@ -169,6 +186,32 @@ export default function Workspace() {
         </div>
         <p className="sr-only" role="status">{busy === 'evaluation' ? 'Evaluation in progress.' : result ? 'Evaluation complete.' : ''}</p>
       </form>
+      <dialog
+        ref={reviewDialog}
+        aria-labelledby="review-title"
+        aria-describedby="review-help"
+        onClose={() => setReview(null)}
+        className="panel fixed max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] max-w-3xl overflow-y-auto p-5 text-inherit backdrop:bg-slate-950/50 sm:p-7"
+      >
+        <h2 id="review-title" className="text-2xl font-semibold tracking-tight">Review before sending</h2>
+        <p id="review-help" className="mt-2 text-sm text-slate-600">
+          These redacted texts will be sent to OpenRouter. If any sensitive details remain, go back and edit the original text.
+        </p>
+        <div className="mt-5 grid gap-4 sm:grid-cols-2">
+          <label className="min-w-0 text-sm font-semibold">
+            Redacted resume
+            <textarea readOnly rows={8} value={redacted?.resume ?? ''} className="field mt-2 font-normal" />
+          </label>
+          <label className="min-w-0 text-sm font-semibold">
+            Redacted job description
+            <textarea readOnly rows={8} value={redacted?.job_description ?? ''} className="field mt-2 font-normal" />
+          </label>
+        </div>
+        <div className="mt-5 flex flex-wrap justify-end gap-3">
+          <button type="button" className="secondary" onClick={() => reviewDialog.current?.close()}>Back to edit</button>
+          <button type="button" className="primary" onClick={analyze}>Send to OpenRouter</button>
+        </div>
+      </dialog>
       {result && <Results result={result} />}
     </main>
   )

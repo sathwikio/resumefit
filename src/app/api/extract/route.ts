@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { extractResume, formats } from '@/lib/documents'
-import { maxFileBytes } from '@/lib/evaluation-input'
+import { maxFileBytes, pdfPagesWithoutTextHeader } from '@/lib/evaluation-input'
 import { errorReply, readBody, reply } from '@/lib/http'
 import { hasSession, isCrossSite } from '@/lib/session'
 
@@ -16,7 +16,9 @@ export async function POST(request: Request) {
   }
   try {
     const bytes = await readBody(request, maxFileBytes, 'Use a resume file of 3 MB or less.')
-    return reply({ text: await extractResume(bytes, format.data) })
+    const { text, pagesWithoutText } = await extractResume(bytes, format.data)
+    const headers = pagesWithoutText.length ? { [pdfPagesWithoutTextHeader]: pagesWithoutText.join(', ') } : undefined
+    return reply({ text }, 200, headers)
   } catch (error) {
     return errorReply(error, 'Could not read the resume.')
   }

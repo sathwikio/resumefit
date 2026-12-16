@@ -3,15 +3,20 @@ import { ZipFile } from 'yazl'
 export const resume = 'Built TypeScript APIs. Exposure to Redis. Holds a current work permit.'
 export const jobDescription = 'TypeScript, Redis and Kubernetes are required. Maintain APIs as an associate. A current work permit is mandatory.'
 
-export function pdfFixture(text: string) {
-  const contents = text ? `BT /F1 12 Tf 72 720 Td (${text}) Tj ET` : ''
+export function pdfFixture(...pages: string[]) {
+  const pageRefs = pages.map((_, index) => `${4 + index * 2} 0 R`).join(' ')
   const objects = [
     '<< /Type /Catalog /Pages 2 0 R >>',
-    '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
-    '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
-    `<< /Length ${Buffer.byteLength(contents)} >>\nstream\n${contents}\nendstream`,
+    `<< /Type /Pages /Kids [${pageRefs}] /Count ${pages.length} >>`,
     '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
   ]
+  for (const [index, text] of pages.entries()) {
+    const contents = text ? `BT /F1 12 Tf 72 720 Td (${text}) Tj ET` : ''
+    objects.push(
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents ${5 + index * 2} 0 R /Resources << /Font << /F1 3 0 R >> >> >>`,
+      `<< /Length ${Buffer.byteLength(contents)} >>\nstream\n${contents}\nendstream`,
+    )
+  }
   let result = '%PDF-1.4\n'
   const offsets = ['0000000000 65535 f ']
   for (const [index, object] of objects.entries()) {

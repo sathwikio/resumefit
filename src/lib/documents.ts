@@ -129,6 +129,7 @@ async function fromPdf(bytes: Buffer) {
     const pdf = await task.promise
     if (pdf.numPages > 200) throw new RequestError('PDFs may contain up to 200 pages.', 422)
     const pages: string[] = []
+    const pagesWithoutText: number[] = []
     let length = 0
     for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber += 1) {
       const page = await pdf.getPage(pageNumber)
@@ -137,10 +138,11 @@ async function fromPdf(bytes: Buffer) {
         .replace(/[ \t]+\n/g, '\n').trim()
       length += text.length
       if (length > maxEvaluationCharacters) throw tooLong()
-      pages.push(text)
+      if (text) pages.push(text)
+      else pagesWithoutText.push(pageNumber)
       page.cleanup()
     }
-    return pages.filter(Boolean).join('\n\n')
+    return { text: pages.join('\n\n'), pagesWithoutText }
   } finally {
     await task.destroy()
   }
@@ -154,9 +156,15 @@ export async function extractResume(bytes: Buffer, format: Format) {
   if (!bytes.length) throw new RequestError('The file is empty.', 422)
   if (bytes.length > maxFileBytes) throw new RequestError('Use a resume file of 3 MB or less.', 413)
   let text: string
+  let pagesWithoutText: number[] = []
   try {
     switch (format) {
-      case 'pdf': text = await fromPdf(bytes); break
+      case 'pdf': {
+        const pdf = await fromPdf(bytes)
+        text = pdf.text
+        pagesWithoutText = pdf.pagesWithoutText
+        break
+      }
       case 'docx': text = await fromDocx(bytes); break
       case 'json': text = fromJson(unicode(bytes)); break
       case 'txt':
@@ -176,5 +184,5 @@ export async function extractResume(bytes: Buffer, format: Format) {
     throw new RequestError(`The file contains no readable resume text.${hint}`, 422)
   }
   if (text.length > maxEvaluationCharacters) throw tooLong()
-  return text
+  return { text, pagesWithoutText }
 }

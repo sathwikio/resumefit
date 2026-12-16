@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { normalizeText, removeContactDetails } from './evaluation-input'
+import { normalizeText, prepareEvaluationState } from './evaluation-input'
 import { RequestError } from './http'
 import { criteria, dimensions, levels, rubricVersion, weightedScore } from './rubric'
 
@@ -179,10 +179,7 @@ export async function evaluate(
   if (!config.apiKey || !freeDecider.test(model)) {
     throw new RequestError('Configure an OpenRouter key and the free Perplexity Decider model on the server.', 503)
   }
-  const state = {
-    resume: removeContactDetails(input.resume),
-    job_description: removeContactDetails(input.job_description),
-  }
+  const state = prepareEvaluationState(input)
   if (!/[\p{L}\p{N}]/u.test(state.resume.replace(/\[[a-z]+ removed\]/g, '')) ||
       !/[\p{L}\p{N}]/u.test(state.job_description.replace(/\[[a-z]+ removed\]/g, ''))) {
     throw new RequestError('Both documents need substantive text after contact details are removed.', 400)

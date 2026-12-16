@@ -5,15 +5,23 @@ import { maxFileBytes } from '../src/lib/evaluation-input'
 import { docxFixture, pdfFixture } from './fixtures'
 
 test('extracts text PDF and preserves DOCX paragraphs', async () => {
-  assert.equal(await extractResume(pdfFixture('Built TypeScript APIs'), 'pdf'), 'Built TypeScript APIs')
-  assert.equal(await extractResume(await docxFixture(), 'docx'), 'Experience\nBuilt TypeScript APIs')
+  assert.equal((await extractResume(pdfFixture('Built TypeScript APIs'), 'pdf')).text, 'Built TypeScript APIs')
+  assert.equal((await extractResume(await docxFixture(), 'docx')).text, 'Experience\nBuilt TypeScript APIs')
+})
+
+test('reports PDF page numbers without extractable text and keeps the remaining text', async () => {
+  assert.deepEqual(await extractResume(pdfFixture('', 'Built TypeScript APIs', '   ', 'Maintained Redis'), 'pdf'), {
+    text: 'Built TypeScript APIs\n\nMaintained Redis',
+    pagesWithoutText: [1, 3],
+  })
+  assert.deepEqual((await extractResume(pdfFixture('Built TypeScript APIs'), 'pdf')).pagesWithoutText, [])
 })
 
 test('extracts structured JSON and UTF text', async () => {
-  assert.equal(await extractResume(Buffer.from('\ufeffExperience\r\nDéveloppé des API'), 'txt'), 'Experience\nDéveloppé des API')
+  assert.equal((await extractResume(Buffer.from('\ufeffExperience\r\nDéveloppé des API'), 'txt')).text, 'Experience\nDéveloppé des API')
   const data = { experience: [{ title: 'Developer', skills: ['TypeScript'] }] }
-  assert.deepEqual(JSON.parse(await extractResume(Buffer.from(JSON.stringify(data)), 'json')), data)
-  assert.equal(await extractResume(Buffer.from('"Built APIs"'), 'json'), 'Built APIs')
+  assert.deepEqual(JSON.parse((await extractResume(Buffer.from(JSON.stringify(data)), 'json')).text), data)
+  assert.equal((await extractResume(Buffer.from('"Built APIs"'), 'json')).text, 'Built APIs')
 })
 
 test('rejects unreadable, unsupported, empty, and oversized document content', async () => {
