@@ -35,3 +35,9 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# Secret environment files and local browser test output
+.env.*
+!.env.example
+/playwright-report/
+/test-results/
