@@ -45,6 +45,26 @@ test('packages both input fields as untrusted data in a single typed Decisions c
   assert.equal(result.eligibility.status, 'Eligible')
 })
 
+test('accepts the observed versioned response ID while requesting the free model', async () => {
+  const responseModel = 'perplexity/pplx-decider-v1.3-20261112'
+  const requests: Parameters<typeof fetch>[] = []
+  const result = await evaluate(state, config, async (...args) => {
+    requests.push(args)
+    return Response.json({ ...fixture, model: responseModel })
+  })
+  assert.equal(requests.length, 1)
+  const request = JSON.parse(String(requests[0][1]?.body))
+  assert.equal(request.model, defaultModel)
+  assert.equal(request.provider.allow_fallbacks, false)
+  assert.equal(result.model, responseModel)
+  assert.equal(result.overallScore, 62.5)
+
+  await assert.rejects(
+    evaluate(state, { ...config, model: responseModel }, async () => assert.fail('unexpected call')),
+    /Configure/,
+  )
+})
+
 test('renormalizes applicable weights and keeps explicit zero distinct from N/A', () => {
   assert.equal(weightedScore([{ score: 100, weight: 35 }, { score: 0, weight: 25 }, { score: null, weight: 40 }]), 58.33)
   assert.equal(weightedScore([{ score: null, weight: 35 }]), null)
@@ -154,7 +174,7 @@ test('logs only sanitized validation codes, paths, model and missing question ID
     { path: ['answers', 'preferred', 'probabilities'], code: 'unexpected_probability_key' },
   ])
 
-  const responseModel = fixture.model.replace(':free', '')
+  const responseModel = 'perplexity/pplx-decider-v1.3-20261111'
   assert.throws(() => parseEvaluation({ ...fixture, model: responseModel }, state), /invalid/)
   assert.equal(readLog(3).responseModel, responseModel)
   assert.deepEqual(readLog(3).issues, [{ path: ['model'], code: 'unexpected_model' }])
