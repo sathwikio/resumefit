@@ -1,0 +1,21 @@
+{
+  "id": "gen-dec-test",
+  "model": "perplexity/pplx-decider-v1.3-20261112:free",
+  "provider": "Perplexity",
+  "answers": {
+    "technical_skills": { "type": "choice", "choice": "strong", "probabilities": { "no_match": 0, "weak": 0, "partial": 0.1, "strong": 0.8, "complete": 0.1, "not_applicable": 0 }, "confidence": 0.8 },
+    "experience": { "type": "choice", "choice": "partial" },
+    "responsibilities": { "type": "choice", "choice": "strong" },
+    "seniority": { "type": "choice", "choice": "weak" },
+    "preferred": { "type": "choice", "choice": "not_applicable" },
+    "eligibility": { "type": "choice", "choice": "eligible", "confidence": 0.9, "probabilities": { "eligible": 0.9, "ineligible": 0, "unknown": 0.1 } },
+    "demonstrated": { "type": "multi_extract_text", "value": ["TypeScript"], "confidences": [0.98] },
+    "insufficient": { "type": "multi_extract_text", "value": ["Redis"] },
+    "not_found": { "type": "multi_extract_text", "value": ["Kubernetes"] },
+    "resume_evidence": { "type": "multi_extract_text", "value": ["Built TypeScript APIs"] },
+    "job_evidence": { "type": "multi_extract_text", "value": ["TypeScript, Redis and Kubernetes are required."] },
+    "eligibility_resume": { "type": "multi_extract_text", "value": ["Holds a current work permit."] },
+    "eligibility_job": { "type": "multi_extract_text", "value": ["A current work permit is mandatory."] }
+  },
+  "usage": { "input_tokens": 600, "output_tokens": 90, "cost": 0 }
+}
