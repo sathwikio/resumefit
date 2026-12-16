@@ -74,24 +74,58 @@ type Answers = z.infer<typeof responseSchema>['answers']
 type Judgment = z.infer<typeof choice>
 type Extraction = z.infer<typeof extracted>
 
-function incomplete() {
+type DiagnosticIssue = { path: PropertyKey[]; code: string }
+type ReportInvalid = (issues: DiagnosticIssue[]) => RequestError
+
+const questionIds = Object.keys(questions)
+const eligibilityOptions = ['eligible', 'ineligible', 'unknown'] as const
+const probabilityKeys = [...Object.keys(criteria), ...eligibilityOptions]
+const diagnosticModelId = /^(?:perplexity\/)?pplx-decider(?:-flash)?-v\d{1,2}\.\d{1,2}(?:-\d{8})?(?::free)?$/
+
+function safeIssuePath(path: PropertyKey[]) {
+  return path.map((part, index) => {
+    // Zod paths can contain keys taken directly from the untrusted response.
+    if (path[0] === 'answers' && index === 1 && !questionIds.includes(String(part))) return '[redacted]'
+    if (path[0] === 'answers' && path[2] === 'probabilities' && index === 3 &&
+        !probabilityKeys.includes(String(part))) return '[redacted]'
+    return typeof part === 'symbol' ? '[redacted]' : part
+  })
+}
+
+function incomplete(issues: DiagnosticIssue[], body?: unknown) {
+  const { model, answers } = (body ?? {}) as { model?: unknown; answers?: unknown }
+  const missingAnswers = answers && typeof answers === 'object' && !Array.isArray(answers)
+    ? questionIds.filter((key) => !Object.hasOwn(answers, key))
+    : undefined
+  console.warn(JSON.stringify({
+    event: 'openrouter_decisions_validation_failed',
+    responseModel: typeof model === 'string' ? (diagnosticModelId.test(model) ? model : '[redacted]') : undefined,
+    missingAnswers: missingAnswers?.length ? missingAnswers : undefined,
+    issueCount: issues.length,
+    issues: issues.slice(0, 20).map(({ path, code }) => ({ path: safeIssuePath(path), code })),
+  }))
   return new RequestError('OpenRouter returned incomplete or invalid evaluation answers. No score was calculated.', 502)
 }
 
 function requiredAnswer<T extends 'choice' | 'multi_extract_text'>(
-  answers: Answers, key: string, type: T,
+  answers: Answers, key: string, type: T, invalid: ReportInvalid,
 ): Extract<Answers[string], { type: T }> {
   const result = answers[key]
   if (result?.type === 'refusal') {
     throw new RequestError('The model declined part of the evaluation. No score was calculated.', 502)
   }
-  if (result?.type !== type) throw incomplete()
+  if (!result) throw invalid([{ path: ['answers', key], code: 'missing_answer' }])
+  if (result.type !== type) throw invalid([{ path: ['answers', key, 'type'], code: 'unexpected_answer_type' }])
   return result as Extract<Answers[string], { type: T }>
 }
 
-function judgmentMetadata(answer: Judgment, options: readonly string[]) {
-  if (!options.includes(answer.choice) ||
-      Object.keys(answer.probabilities ?? {}).some((key) => !options.includes(key))) throw incomplete()
+function judgmentMetadata(answer: Judgment, options: readonly string[], key: string, invalid: ReportInvalid) {
+  const issues: DiagnosticIssue[] = []
+  if (!options.includes(answer.choice)) issues.push({ path: ['answers', key, 'choice'], code: 'invalid_choice' })
+  if (Object.keys(answer.probabilities ?? {}).some((option) => !options.includes(option))) {
+    issues.push({ path: ['answers', key, 'probabilities'], code: 'unexpected_probability_key' })
+  }
+  if (issues.length) throw invalid(issues)
   return { confidence: answer.confidence, probabilities: answer.probabilities }
 }
 
@@ -115,22 +149,23 @@ function containsSkill(source: string, name: string) {
 }
 
 export function parseEvaluation(body: unknown, state: State) {
+  const invalid: ReportInvalid = (issues) => incomplete(issues, body)
   const parsed = responseSchema.safeParse(body)
-  if (!parsed.success) throw incomplete()
+  if (!parsed.success) throw invalid(parsed.error.issues)
   const { answers, model, truncated, usage } = parsed.data
-  if (!freeDecider.test(model)) throw incomplete()
+  if (!freeDecider.test(model)) throw invalid([{ path: ['model'], code: 'unexpected_model' }])
   if (truncated) {
     throw new RequestError('OpenRouter could not process the full documents. Shorten the inputs and try again.', 422)
   }
   const scores = dimensions.map(({ id, label, weight }) => {
-    const result = requiredAnswer(answers, id, 'choice')
-    const metadata = judgmentMetadata(result, Object.keys(criteria))
+    const result = requiredAnswer(answers, id, 'choice', invalid)
+    const metadata = judgmentMetadata(result, Object.keys(criteria), id, invalid)
     const level = result.choice === 'not_applicable' ? null : levels[result.choice as keyof typeof levels]
     return { id, label, weight, level, score: level === null ? null : level * 25, ...metadata }
   })
 
   const skillsFrom = (key: string, source: string, accept?: (text: string) => boolean) => {
-    const result = requiredAnswer(answers, key, 'multi_extract_text')
+    const result = requiredAnswer(answers, key, 'multi_extract_text', invalid)
     return { items: verifiedItems(result, source, accept), confidence: result.confidence, p_null: result.p_null }
   }
   const demonstrated = skillsFrom('demonstrated', state.resume)
@@ -142,8 +177,8 @@ export function parseEvaluation(body: unknown, state: State) {
     !demonstratedNames.has(normalizeText(text)) && !insufficientNames.has(normalizeText(text)) && !containsSkill(normalizedResume, text),
   )
 
-  const eligibility = requiredAnswer(answers, 'eligibility', 'choice')
-  const eligibilityMetadata = judgmentMetadata(eligibility, ['eligible', 'ineligible', 'unknown'])
+  const eligibility = requiredAnswer(answers, 'eligibility', 'choice', invalid)
+  const eligibilityMetadata = judgmentMetadata(eligibility, eligibilityOptions, 'eligibility', invalid)
   const eligibilityResume = skillsFrom('eligibility_resume', state.resume)
   const eligibilityJob = skillsFrom('eligibility_job', state.job_description)
   const eligibilityStatus = eligibilityResume.items.length && eligibilityJob.items.length
@@ -200,7 +235,7 @@ export async function evaluate(
     if (error instanceof Error && ['AbortError', 'TimeoutError'].includes(error.name)) {
       throw new RequestError('OpenRouter timed out. Try again.', 504)
     }
-    if (error instanceof SyntaxError) throw incomplete()
+    if (error instanceof SyntaxError) throw incomplete([{ path: [], code: 'invalid_json' }])
     throw new RequestError('Could not reach OpenRouter. Try again.', 502)
   }
   if (!response.ok) {
