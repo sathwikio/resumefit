@@ -107,3 +107,75 @@ test('surfaces upstream errors and never retries or falls back', async () => {
   await assert.rejects(evaluate(state, { apiKey: undefined }, async () => assert.fail('unexpected call')), /Configure/)
   await assert.rejects(evaluate(state, { ...config, model: 'paid-model' }, async () => assert.fail('unexpected call')), /Configure/)
 })
+
+test('logs only sanitized validation codes, paths, model and missing question IDs', ({ mock }) => {
+  const warn = mock.method(console, 'warn', () => {})
+  const readLog = (index: number) => JSON.parse(String(warn.mock.calls[index].arguments[0]))
+  const privateText = 'private@example.org'
+  const { preferred, ...answers } = fixture.answers
+  assert.throws(() => parseEvaluation({ ...fixture, answers }, state), /incomplete/)
+  assert.deepEqual(readLog(0), {
+    event: 'openrouter_decisions_validation_failed',
+    responseModel: fixture.model,
+    missingAnswers: ['preferred'],
+    issueCount: 1,
+    issues: [{ path: ['answers', 'preferred'], code: 'missing_answer' }],
+  })
+
+  assert.throws(() => parseEvaluation({
+    ...fixture,
+    model: `perplexity/${privateText}`,
+    state_text: state.resume,
+    usage: { ...fixture.usage, output_tokens: privateText },
+    answers: {
+      ...answers,
+      [privateText]: { type: 'multi_extract_text', value: [false], guess: [privateText] },
+      technical_skills: { ...answers.technical_skills, probabilities: { [privateText]: privateText } },
+    },
+  }, state), /invalid/)
+  assert.deepEqual(readLog(1), {
+    event: 'openrouter_decisions_validation_failed',
+    responseModel: '[redacted]',
+    missingAnswers: ['preferred'],
+    issueCount: 3,
+    issues: [
+      { path: ['answers', 'technical_skills', 'probabilities', '[redacted]'], code: 'invalid_type' },
+      { path: ['answers', '[redacted]', 'value', 0], code: 'invalid_type' },
+      { path: ['usage', 'output_tokens'], code: 'invalid_type' },
+    ],
+  })
+
+  assert.throws(() => parseEvaluation({
+    ...fixture,
+    answers: { ...fixture.answers, preferred: { ...preferred, choice: privateText, probabilities: { [privateText]: 1 } } },
+  }, state), /invalid/)
+  assert.deepEqual(readLog(2).issues, [
+    { path: ['answers', 'preferred', 'choice'], code: 'invalid_choice' },
+    { path: ['answers', 'preferred', 'probabilities'], code: 'unexpected_probability_key' },
+  ])
+
+  const responseModel = fixture.model.replace(':free', '')
+  assert.throws(() => parseEvaluation({ ...fixture, model: responseModel }, state), /invalid/)
+  assert.equal(readLog(3).responseModel, responseModel)
+  assert.deepEqual(readLog(3).issues, [{ path: ['model'], code: 'unexpected_model' }])
+
+  assert.throws(() => parseEvaluation({
+    ...fixture, answers: { ...fixture.answers, preferred: { type: 'multi_extract_text', value: [privateText] } },
+  }, state), /invalid/)
+  assert.deepEqual(readLog(4).issues, [{ path: ['answers', 'preferred', 'type'], code: 'unexpected_answer_type' }])
+})
+
+test('logs malformed provider JSON without exposing its body or retrying', async ({ mock }) => {
+  const warn = mock.method(console, 'warn', () => {})
+  let attempts = 0
+  await assert.rejects(evaluate(state, config, async () => {
+    attempts += 1
+    return new Response('{ private@example.org')
+  }), /invalid evaluation answers/)
+  assert.equal(attempts, 1)
+  assert.deepEqual(warn.mock.calls.map(({ arguments: [log] }) => JSON.parse(String(log))), [{
+    event: 'openrouter_decisions_validation_failed',
+    issueCount: 1,
+    issues: [{ path: [], code: 'invalid_json' }],
+  }])
+})
