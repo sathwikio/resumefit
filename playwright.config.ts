@@ -4,6 +4,8 @@ const executablePath = process.env.PLAYWRIGHT_CHROMIUM_PATH
 
 export default defineConfig({
   testDir: './tests',
+  // Both viewports share a server that allows one evaluation at a time.
+  workers: 1,
   testMatch: '**/*.spec.ts',
   use: { baseURL: 'http://localhost:3400', launchOptions: { executablePath } },
   projects: [
